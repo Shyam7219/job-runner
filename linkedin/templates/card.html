@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1350px;overflow:hidden}
+body{font-family:Inter,-apple-system,Helvetica,sans-serif;background:{{BG}};color:{{FG}};
+  padding:110px 96px 90px;display:flex;flex-direction:column}
+.kicker{display:inline-block;align-self:flex-start;background:{{ACC}};color:{{BG}};font-weight:800;
+  font-size:30px;letter-spacing:2px;text-transform:uppercase;padding:12px 24px;border-radius:12px;margin-bottom:56px}
+h1{font-weight:900;font-size:{{H1}}px;line-height:1.08;letter-spacing:-2px}
+h1 em{font-style:normal;color:{{ACC}}}
+.sub{margin-top:48px;font-size:42px;line-height:1.35;font-weight:500;opacity:.82}
+.items{margin-top:60px;display:flex;flex-direction:column;gap:30px}
+.item{display:flex;gap:28px;align-items:baseline;font-size:44px;font-weight:700;line-height:1.25}
+.n{flex:0 0 72px;height:72px;border-radius:50%;background:{{ACC}};color:{{BG}};display:flex;align-items:center;
+  justify-content:center;font-size:34px;font-weight:900;transform:translateY(14px)}
+.vs{margin-top:64px;display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.col{border-radius:28px;padding:44px 40px;background:{{CARD}}}
+.col h2{font-size:46px;font-weight:900;margin-bottom:32px;color:{{ACC}}}
+.col.r h2{color:{{ACC2}}}
+.col li{list-style:none;font-size:40px;font-weight:600;line-height:1.3;margin-bottom:30px;padding-left:52px;position:relative}
+.col li:before{content:"→";position:absolute;left:0;opacity:.6}
+.main{flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:40px}
+.photo{position:absolute;inset:0;background:url('{{BGIMG}}') center/cover no-repeat;z-index:-2}
+.shade{position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(0,0,0,0) 42%,{{BG}}D9 56%,{{BG}} 64%)}
+body.hasimg .main{justify-content:flex-end}
+body.hasimg h1{font-size:{{H1IMG}}px;line-height:1.05;text-shadow:0 4px 30px rgba(0,0,0,.35)}
+body.hasimg .kicker{font-size:24px;padding:9px 18px;margin-bottom:28px}
+body.hasimg .sub{font-size:32px;margin-top:22px}
+body.hasimg .foot{margin-top:30px}
+body.hasimg{padding-bottom:70px}
+.foot{display:flex;align-items:center;gap:12px;margin-top:36px;opacity:.6}
+.av{width:40px;height:40px;border-radius:50%;background:{{ACC}};color:{{BG}};font-weight:900;font-size:17px;
+  display:flex;align-items:center;justify-content:center}
+.who b{font-size:22px;font-weight:700}.who span{font-size:20px;margin-left:10px;opacity:.8}
+</style></head><body class="{{BODYCLASS}}">{{PHOTO}}<div class="main">{{BODY}}</div>
+<div class="foot"><div class="av">{{INITIALS}}</div><div class="who"><b>{{NAME}}</b><span>{{ROLE}}</span></div></div>
+</body></html>

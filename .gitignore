@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+assistant/me.py
+linkedin/profile.md
+DELIVERABLES/
+state/
+run.log
+linkedin/state/
+linkedin/out/
+.env

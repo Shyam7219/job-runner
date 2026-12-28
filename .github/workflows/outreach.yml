@@ -1,0 +1,53 @@
+# Job outreach run, every ~2 h 08:47-20:47 IST. Personal files and all state are AES-256 encrypted (key in secrets);
+# program output goes to an encrypted log, so the public log shows only the exit code.
+name: outreach
+on:
+  schedule:
+    - cron: "17 3-15/2 * * *"
+  workflow_dispatch:
+concurrency:
+  group: outreach
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Kolkata
+      LIJ_CLOUD: "1"
+      ASSISTANT_DB: ${{ github.workspace }}/state/outreach.db
+      LIJ_INBOX: ${{ github.workspace }}/state/inbox
+      LIJ_SUPPRESS: ${{ github.workspace }}/state/li_suppress.txt
+      LIJ_TG_FILE: ${{ github.workspace }}/state/tg_channels.json
+      LLM_CHAIN: groq:openai/gpt-oss-120b,gemini:gemini-3.8-flash,gemini:gemini-3.6-flash,groq:qwen/qwen3.8-27b
+      STATE_KEY: ${{ secrets.STATE_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: outreach-state, path: state }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Unlock
+        run: bash tools/unlock.sh && bash tools/state.sh load
+      - name: Install job-board scraper
+        run: pip install -q python-jobspy > /dev/null 2>&1
+      - name: Run
+        run: |
+          set +e
+          python assistant/li_jobs.py cloud > run.log 2>&1; rc=$?
+          echo "exit $rc, $(wc -l < run.log) log lines (saved encrypted)"
+          cp run.log "state/logs/$(date +%Y%m%d-%H%M).log"
+          exit $rc
+      - name: Save state
+        if: always()
+        run: bash tools/state.sh save
