@@ -157,7 +157,7 @@ def con_():
     con = db()
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(li_posts)")}
-    for c in ("post_url", "comment", "dm"):            # comment queue (27 Dec 2026)
+    for c in ("post_url", "comment", "dm", "site_url", "site_email", "site_at"):   # comment queue (27 Dec) + company-site email (2 Jan 2027)
         if c not in have:
             con.execute(f"ALTER TABLE li_posts ADD COLUMN {c} TEXT")
     return con
@@ -778,6 +778,103 @@ def track_imap(days=30):
     return upd
 
 
+def site_emails(max_n=20):
+    """Comment-queue posts (no email in the post) -> company website -> email published there -> normal tailored mail."""
+    import li_sitemail
+    with con_() as con:
+        rows = con.execute("SELECT * FROM li_posts WHERE status='comment' AND site_at IS NULL "
+                           "ORDER BY COALESCE(NULLIF(posted_est,''),scraped_at) DESC LIMIT ?", (max_n,)).fetchall()
+        sup = suppressed(con)
+    found = queued = 0
+    for row in rows:
+        company = row["company"] or ""
+        try:
+            site, email, _ = li_sitemail.find_email(row["text"], company, env("SERPER_API_KEY"), log)
+        except Exception as e:
+            site, email = "", ""
+            log("li_jobs: site lookup failed", str(e)[:120])
+        with con_() as con:
+            con.execute("UPDATE li_posts SET site_url=?, site_email=?, site_at=? WHERE id=?", (site, email, now(), row["id"]))
+            con.commit()
+            if not email:
+                continue
+            found += 1
+            if email in sup or con.execute("SELECT 1 FROM li_posts WHERE email=? AND status IN ('queued','sending','sent')", (email,)).fetchone():
+                continue
+        d = dict(row)
+        d["text"] = (row["text"] or "") + f"\n\nApply by email (published on the company's own website {site}): {email}"
+        try:
+            r = classify_one(None, d)
+        except Exception as e:
+            log("li_jobs: site classify failed", str(e)[:120]); continue
+        if r.get("decision") != "send" or clean_email(r.get("apply_email")) != email:
+            continue
+        with con_() as con:
+            con.execute("UPDATE li_posts SET status='queued', reason=?, company=?, role=?, location=?, work_mode=?, experience=?, "
+                        "email=?, resume=?, subject=?, body=?, classified_at=? WHERE id=?",
+                        (f"no email in post; found {email} on {site}", r.get("company", "") or company, r.get("role", ""),
+                         r.get("location", ""), r.get("work_mode", ""), r.get("experience", ""), email, r.get("resume", ""),
+                         r.get("subject", ""), r.get("body", ""), now(), row["id"]))
+            con.commit()
+        queued += 1
+    if rows:
+        log(f"li_jobs: site lookup {len(rows)} posts -> {found} emails on company sites -> {queued} queued to send")
+    return queued
+
+
+def profile_url(r):
+    """Poster's LinkedIn profile: author_url if it is a profile, else derived from the post URL slug."""
+    for u in (r["author_url"] or "", r["post_url"] or ""):
+        m = re.search(r"linkedin\.com/in/([^/?#]+)", u)
+        if m:
+            return f"https://www.linkedin.com/in/{m.group(1)}/"
+        m = re.search(r"linkedin\.com/posts/([^_/?#]+)_", u)
+        if m:
+            return f"https://www.linkedin.com/in/{m.group(1)}/"
+    return ""
+
+
+def name_matches(r, url):
+    """Post URL slugs belong to the post's real author; the card's name can be a resharer -> only greet by name if it matches."""
+    first = re.sub(r"[^a-z]", "", ((r["author"] or "").split() or [""])[0].lower())
+    return bool(first) and len(first) >= 3 and first in url.lower().replace("-", "")
+
+
+def connect_note(r, use_name=True):
+    first = ((r["author"] or "").split() or [""])[0] if use_name else ""
+    role = r["role"] or "AI role"
+    at = f" at {r['company']}" if r["company"] else ""
+    note = (f"Hi{' ' + first if first else ''}, saw your post for the {role}{at}. I'm an AI engineer (4 yrs: RAG, LangGraph agents, LLM fine-tuning), "
+            f"Pune, immediate joiner. Would love to connect and share my profile. {env('GMAIL_USER') or EMAIL}")
+    return note[:300]
+
+
+def connects(days=1):
+    """Daily CSV of posters to connect with (posts that had no email): profile link + ready 300-char note."""
+    import csv
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with con_() as con:
+        rows = con.execute("SELECT * FROM li_posts WHERE classified_at>=? AND (status IN ('comment','commented') "
+                           "OR (status IN ('queued','sending','sent') AND site_email IS NOT NULL AND site_email<>'')) "
+                           "ORDER BY classified_at DESC", (since,)).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        u = profile_url(r)
+        if not u or u in seen or re.search(r"intern|fresher|trainee", (r["role"] or "") + " " + (r["experience"] or ""), re.I):
+            continue
+        seen.add(u)
+        ok = name_matches(r, u)
+        out.append({"name": (r["author"] or "") if ok else "", "profile_url": u, "company": r["company"] or "", "role": r["role"] or "",
+                    "location": r["location"] or "", "emailed": r["email"] if r["status"] in ("queued", "sending", "sent") else "",
+                    "note": connect_note(r, ok), "post_url": r["post_url"] or ""})
+    f = ROOT.parent / "DELIVERABLES" / f"LINKEDIN_CONNECT_{ist_now().date().isoformat()}.csv"
+    with open(f, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["name", "profile_url", "company", "role", "location", "emailed", "note", "post_url"])
+        w.writeheader(); w.writerows(out)
+    log(f"li_jobs: {len(out)} connection(s) -> {f.name}")
+    return f, len(out)
+
+
 def link_for(r):
     """Post link: LinkedIn post URL, or a LinkedIn content search on the post's first words (Mac cards may lack the URL)."""
     if r["post_url"]:
@@ -825,7 +922,7 @@ def cloud_run():
         if use_google:
             kv_set_(con, "lij_google_at", datetime.now(timezone.utc).isoformat()); kv_set_(con, "lij_google_group", str(grp + 1)); con.commit()
     log(f"li_jobs: cloud sources -> {n} new posts")
-    for step in (lambda: send(10), lambda: classify(80), lambda: send(10), notify_comments, track_imap, health,
+    for step in (lambda: send(10), lambda: classify(80), lambda: site_emails(20), lambda: send(10), notify_comments, track_imap, health,
                  lambda: daily_report() if (h, ist_now().minute) >= (20, 30) else None):
         try:
             step()
@@ -879,7 +976,7 @@ def push_inbox():
 
 COLS = ["author", "author_url", "headline", "age", "posted_est", "text", "query", "scraped_at", "status", "reason", "company", "role",
         "location", "work_mode", "experience", "email", "resume", "subject", "body", "classified_at", "sent_at", "msg_id", "token",
-        "error", "opened_at", "opens", "replied_at", "reply_item", "bounced_at", "post_url", "comment", "dm"]
+        "error", "opened_at", "opens", "replied_at", "reply_item", "bounced_at", "post_url", "comment", "dm", "site_url", "site_email", "site_at"]
 
 
 def pull_cloud():
@@ -928,7 +1025,7 @@ def pull_cloud():
 
 def tick():
     if SENDER == "cloud" and not CLOUD:            # Mac = feeder: hand posts to the cloud, mirror its results
-        for step in (push_inbox, pull_cloud, health):
+        for step in (push_inbox, pull_cloud, lambda: connects(1), health):
             try:
                 step()
             except Exception as e:
@@ -944,7 +1041,7 @@ def tick():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["daily", "tick", "scrape", "import", "classify", "send", "track", "stats", "health", "cloud", "pull", "push"])
+    ap.add_argument("cmd", choices=["daily", "tick", "scrape", "import", "classify", "send", "track", "stats", "health", "cloud", "pull", "push", "sites", "connects"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("--range", default="past-24h")
     ap.add_argument("--scrolls", type=int, default=8)
@@ -966,6 +1063,10 @@ def main():
         tick()
     elif a.cmd == "cloud":
         cloud_run()
+    elif a.cmd == "sites":
+        site_emails(int(os.environ.get("N", "20")))
+    elif a.cmd == "connects":
+        print(connects(int(os.environ.get("DAYS", "1"))))
     elif a.cmd == "pull":
         print(pull_cloud(), "rows synced")
     elif a.cmd == "push":

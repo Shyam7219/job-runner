@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 val() { { grep -E "^$1=" ../.env | head -1 | cut -d= -f2- | sed 's/[[:space:]]*#.*//;s/^"//;s/"$//'; } || true; }
 ACC=$(val CF_ACCOUNT_ID); CF=$(val CF_API_TOKEN); TGT=$(val TELEGRAM_BOT_TOKEN); CHAT=$(val TELEGRAM_CHAT_ID)
-GH=$(val WORKER_GH_TOKEN); [ -n "$GH" ] || { echo "Put WORKER_GH_TOKEN in linkedin/.env first"; exit 1; }; REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+GH=$(val WORKER_GH_TOKEN); [ -n "$GH" ] || { echo "Put WORKER_GH_TOKEN in linkedin/.env first"; exit 1; }; REPO=$(val WORKER_GH_REPO); [ -n "$REPO" ] || REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 SECRET=$(openssl rand -hex 24); NAME=linkedin-bot; API="https://api.cloudflare.com/client/v4/accounts/$ACC/workers"
 LIC=$(val LI_CLIENT_ID); LIS=$(val LI_CLIENT_SECRET); WK=$(val WORKER_KEY)
 if [ -z "$WK" ]; then  # shared key so GitHub can fetch the phone-renewed LinkedIn token from the Worker
