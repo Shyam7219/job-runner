@@ -293,6 +293,13 @@ def comment_one(row):
     return r
 
 
+# target roles only (memory: never plain backend/Python dev): these titles skip unless they also name core AI/ML work
+OFF_ROLE = re.compile(r"\.net|java\b|php|animator|animation|designer|artist|video|content writer|sales|marketing|bde|business development|"
+                      r"support engineer|tester|\bqa\b|quality|devops|sre\b|frontend|front-end|android|ios|flutter|react|angular|"
+                      r"salesforce|sap\b|servicenow|data entry|annotat|tutor|trainer|teacher|faculty|intern\b|backend|back-end", re.I)
+CORE_AI = re.compile(r"\b(ml|machine learning|llm|genai|gen ai|generative|agentic|agent|nlp|data scientist|rag|deep learning|computer vision|mlops)\b", re.I)
+
+
 def classify_one(con, row, exp_override=False):
     text = row["text"] or ""
     flat0 = re.sub(r"\s*(\[at\]|\(at\))\s*", "@", text, flags=re.I)
@@ -316,6 +323,11 @@ def classify_one(con, row, exp_override=False):
             and r.get("genuine_hiring") is not False and r.get("ai_role") is not False and r.get("location_fit") is not False
             and (mn := min_years(r.get("experience"))) is not None and mn <= 5):
         return classify_one(con, row, exp_override=True)
+    # the model sometimes writes "candidate meets it" and still says skip (Nearskill, 2 Jan 2027): trust its own checks
+    flags = ("genuine_hiring", "ai_role", "experience_fit", "location_fit")
+    if r.get("decision") != "send" and all(r.get(f) is True for f in flags) and clean_email(r.get("apply_email")) \
+            and r.get("subject") and len(r.get("body") or "") >= 200:
+        r["decision"], r["reason"] = "send", "all checks pass (model said skip by mistake)"
     email = clean_email(r.get("apply_email"))
     # the address must really be in the post (no LLM-invented addresses)
     flat = re.sub(r"\s*(\[at\]|\(at\))\s*", "@", text, flags=re.I)
@@ -330,6 +342,9 @@ def classify_one(con, row, exp_override=False):
     if r.get("decision") == "send" and not (re.search(r"pune|remote|work from home|wfh|pan[ -]?india|all india|anywhere in india|any location in india", loc, re.I)
                                             or (r.get("work_mode") == "remote" and (not ABROAD.search(loc) or re.search(r"india|worldwide|anywhere|global|apac|asia", loc, re.I)))):
         r["decision"], r["reason"] = "skip", f"not Pune / remote: {loc or 'location not stated'}"
+    role = r.get("role") or ""
+    if r.get("decision") == "send" and OFF_ROLE.search(role) and not CORE_AI.search(role):
+        r["decision"], r["reason"] = "skip", f"not an AI engineer role: {role}"
     if r.get("decision") == "send":
         body = r.get("body") or ""
         if not r.get("subject") or len(body) < 200 or re.search(r"\[[A-Za-z ]+\]|<[a-z ]+>", body):
@@ -337,6 +352,30 @@ def classify_one(con, row, exp_override=False):
         if r.get("resume") not in RESUME_CHOICES:
             r["resume"] = "genai"
     return r
+
+
+FREE_MAIL = re.compile(r"@(gmail|yahoo|outlook|hotmail|proton|protonmail|rediffmail|icloud|live|aol|zoho|yandex)\.", re.I)
+
+
+def company_key(company, email):
+    c = re.sub(r"\b(pvt|private|ltd|limited|llp|llc|inc|technologies|technology|solutions|software|systems|services|group|india|world|consulting)\b",
+               "", (company or "").lower())
+    c = re.sub(r"[^a-z0-9]", "", c)
+    if c:
+        return c
+    return "" if not email or FREE_MAIL.search(email) else email.split("@")[-1].lower()
+
+
+def same_company_sent(con, row):
+    key = company_key(row["company"], row["email"])
+    if not key:
+        return ""
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    dom = "" if FREE_MAIL.search(row["email"] or "") else (row["email"] or "").split("@")[-1].lower()
+    for r in con.execute("SELECT company, email FROM li_posts WHERE status='sent' AND sent_at>=? AND id<>?", (since, row["id"])):
+        if company_key(r["company"], r["email"]) == key or (dom and (r["email"] or "").lower().endswith("@" + dom)):
+            return r["email"]
+    return ""
 
 
 def classify(limit=45):
@@ -461,6 +500,9 @@ def send(max_n=PER_TICK, dry=False, force_window=False):
                 con.execute("UPDATE li_posts SET status='skip', reason='suppressed' WHERE id=?", (row["id"],)); continue
             if con.execute("SELECT 1 FROM li_posts WHERE email=? AND status='sent'", (email,)).fetchone():
                 con.execute("UPDATE li_posts SET status='dup', reason='address already mailed' WHERE id=?", (row["id"],)); continue
+            prev = same_company_sent(con, row)
+            if prev:          # one mail per company per 30 days (Kansoft got 3 recruiters for 1 role, 1 Jan 2027)
+                con.execute("UPDATE li_posts SET status='dup', reason=? WHERE id=?", (f"company already mailed ({prev})", row["id"])); continue
             token = hashlib.sha1((row["id"] + email).encode()).hexdigest()[:12]
             try:
                 msg = build_message(row, token)
